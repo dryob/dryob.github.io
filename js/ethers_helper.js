@@ -303,118 +303,92 @@ const hideLoading = function() {
 
 const toDollar = formatter.format;
 
-const rewardsContract_resetApprove = async function(stakingTokenAddr, rewardPoolAddr, App) {
+const waitForRewardsReceipt = async function(provider, transaction) {
+    const receipt = await provider.waitForTransaction(transaction.hash);
+    if (!receipt || receipt.status !== 1) {
+        throw new Error("Transaction did not succeed.");
+    }
+};
 
-    const signer = App.provider.getSigner();
-
-    const STAKING_TOKEN = new ethers.Contract(stakingTokenAddr, ERC20_ABI, signer);
-
+const runRewardsTransaction = async function(App, submit) {
     showLoading();
+    try {
+        const transaction = await submit(App.provider.getSigner());
+        if (!transaction) return false;
 
-    STAKING_TOKEN.approve(rewardPoolAddr, 0)
-        .then(function(t) {
-            return App.provider.waitForTransaction(t.hash);
-        }).catch(function() {
-            hideLoading();
-        });
+        await waitForRewardsReceipt(App.provider, transaction);
+        _print("Transaction successful.");
+        return true;
+    } catch (error) {
+        _print("Something went wrong.");
+        return false;
+    } finally {
+        hideLoading();
+    }
 };
 
-const rewardsContract_stake = async function(stakingTokenAddr, rewardPoolAddr, App) {
+const rewardsContract_resetApprove = function(stakingTokenAddr, rewardPoolAddr, App) {
+    return runRewardsTransaction(App, signer => {
+        const token = new ethers.Contract(stakingTokenAddr, ERC20_ABI, signer);
+        return token.approve(rewardPoolAddr, 0);
+    });
+};
 
-        const signer = App.provider.getSigner();
-
-        const TEND_TOKEN = new ethers.Contract(stakingTokenAddr, ERC20_ABI, signer);
-        const WEEBTEND_V2_TOKEN = new ethers.Contract(rewardPoolAddr, YFFI_REWARD_CONTRACT_ABI, signer);
-
-        const currentTEND = await TEND_TOKEN.balanceOf(App.YOUR_ADDRESS);
-        const allowedTEND = await TEND_TOKEN.allowance(App.YOUR_ADDRESS, rewardPoolAddr);
-
-        let allow = Promise.resolve();
-
-        if ((allowedTEND / 1e18) < (currentTEND / 1e18)) {
-            showLoading();
-            allow = TEND_TOKEN.approve(rewardPoolAddr, ethers.constants.MaxUint256)
-                .then(function(t) {
-                    return App.provider.waitForTransaction(t.hash);
-                }).catch(function() {
-                    hideLoading();
-                    alert("Try resetting your approval to 0 first");
-                });
-        }
-
-        if ((currentTEND / 1e18) > 0) {
-            showLoading();
-            allow.then(async function() {
-                WEEBTEND_V2_TOKEN.stake(currentTEND, {gasLimit : 250000}).then(function(t) {
-                    App.provider.waitForTransaction(t.hash).then(function() {
-                        hideLoading();
-                    });
-                }).catch(function() {
-                    hideLoading();
-                    _print("Something went wrong.");
-                });
-            }).catch(function () {
-                hideLoading();
-                _print("Something went wrong.");
-            });
-        } else {
+const rewardsContract_stake = function(stakingTokenAddr, rewardPoolAddr, App) {
+    return runRewardsTransaction(App, async signer => {
+        const address = await signer.getAddress();
+        const token = new ethers.Contract(stakingTokenAddr, ERC20_ABI, signer);
+        const balance = await token.balanceOf(address);
+        const amount = BigInt(balance);
+        if (amount <= 0n) {
             alert("You have no tokens to stake!!");
+            return;
         }
+
+        const allowance = await token.allowance(address, rewardPoolAddr);
+        if (BigInt(allowance) < amount) {
+            try {
+                const approval = await token.approve(rewardPoolAddr, ethers.constants.MaxUint256);
+                await waitForRewardsReceipt(App.provider, approval);
+            } catch (error) {
+                alert("Try resetting your approval to 0 first");
+                return;
+            }
+        }
+
+        const pool = new ethers.Contract(rewardPoolAddr, YFFI_REWARD_CONTRACT_ABI, signer);
+        return pool.stake(balance, {gasLimit: 250000});
+    });
 };
 
-const rewardsContract_unstake = async function(rewardPoolAddr, App) {
-    const signer = App.provider.getSigner();
-
-    const REWARD_POOL = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
-    const currentStakedAmount = await REWARD_POOL.balanceOf(App.YOUR_ADDRESS);
-    const earnedYFFI = (await REWARD_POOL.earned(App.YOUR_ADDRESS)) / 1e18;
-
-    if (earnedYFFI > 0) {
-        showLoading();
-        REWARD_POOL.withdraw(currentStakedAmount, {gasLimit: 250000})
-            .then(function(t) {
-                return App.provider.waitForTransaction(t.hash);
-            }).catch(function() {
-            hideLoading();
-        });
-    }
+const rewardsContract_unstake = function(rewardPoolAddr, App) {
+    return runRewardsTransaction(App, async signer => {
+        const pool = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
+        const principal = await pool.balanceOf(await signer.getAddress());
+        if (BigInt(principal) > 0n) {
+            return pool.withdraw(principal, {gasLimit: 250000});
+        }
+    });
 };
 
-const rewardsContract_exit = async function(rewardPoolAddr, App) {
-    const signer = App.provider.getSigner();
-
-    const REWARD_POOL = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
-    const currentStakedAmount = (await REWARD_POOL.balanceOf(App.YOUR_ADDRESS)) / 1e18;
-
-    if (currentStakedAmount > 0) {
-        showLoading();
-        REWARD_POOL.exit({gasLimit: 250000})
-            .then(function(t) {
-                return App.provider.waitForTransaction(t.hash);
-            }).catch(function() {
-            hideLoading();
-        });
-    }
+const rewardsContract_exit = function(rewardPoolAddr, App) {
+    return runRewardsTransaction(App, async signer => {
+        const pool = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
+        const principal = await pool.balanceOf(await signer.getAddress());
+        if (BigInt(principal) > 0n) {
+            return pool.exit({gasLimit: 250000});
+        }
+    });
 };
 
-const rewardsContract_claim = async function(rewardPoolAddr, App) {
-    const signer = App.provider.getSigner();
-
-    const WEEBTEND_V2_TOKEN = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
-
-    console.log(App.YOUR_ADDRESS);
-
-    const earnedYFFI = (await WEEBTEND_V2_TOKEN.earned(App.YOUR_ADDRESS)) / 1e18;
-
-    if (earnedYFFI > 0) {
-        showLoading();
-        WEEBTEND_V2_TOKEN.getReward({gasLimit: 250000})
-            .then(function(t) {
-                return App.provider.waitForTransaction(t.hash);
-            }).catch(function() {
-            hideLoading();
-        });
-    }
+const rewardsContract_claim = function(rewardPoolAddr, App) {
+    return runRewardsTransaction(App, async signer => {
+        const pool = new ethers.Contract(rewardPoolAddr, Y_STAKING_POOL_ABI, signer);
+        const rewards = await pool.earned(await signer.getAddress());
+        if (BigInt(rewards) > 0n) {
+            return pool.getReward({gasLimit: 250000});
+        }
+    });
 };
 
 const print_warning = function() {
