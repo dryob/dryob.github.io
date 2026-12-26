@@ -52,45 +52,33 @@ async function main() {
 
     _print("Finished reading smart contracts... Looking up prices... \n")
 
-    // Look up prices
-    // const prices = await lookUpPrices(["yearn-finance"]);
-    // const YFIPrice = prices["yearn-finance"].usd;
-    const prices = await lookUpPrices(["compound-governance-token", "ethereum", "grap-finance"]);
-    const stakingTokenPrice = prices["compound-governance-token"].usd;
-
-    // const rewardTokenPrice = (await YFFI_DAI_BALANCER_POOL.getSpotPrice(LINK_TOKEN_ADDR, rewardTokenAddr) / 1e18) * stakingTokenPrice;
-    // const rewardTokenPrice = prices["yam"].usd;
-    const rewardTokenPrice = prices["grap-finance"].usd;
-
-    // Finished. Start printing
+    const quote = id => `<span id="${id}">unavailable</span>`;
 
     _print("========== PRICES ==========")
-    _print(`1 ${rewardTokenTicker}   = $${rewardTokenPrice}`);
-    _print(`1 ${stakingTokenTicker}  = $${stakingTokenPrice}\n`);
+    _print(`1 ${rewardTokenTicker}   = ${quote("grap-price")}`);
+    _print(`1 ${stakingTokenTicker}  = ${quote("comp-price")}\n`);
 
     _print("========== STAKING =========")
     _print(`There are total   : ${totalSupplyY} ${stakingTokenTicker}.`);
     _print(`There are total   : ${totalStakedYAmount} ${stakingTokenTicker} staked in ${rewardTokenTicker}'s ${stakingTokenTicker} staking pool.`);
-    _print(`                  = ${toDollar(totalStakedYAmount * stakingTokenPrice)}\n`);
+    _print(`                  = ${quote("pool-value")}\n`);
     _print(`You are staking   : ${stakedYAmount} ${stakingTokenTicker} (${toFixed(stakedYAmount * 100 / totalStakedYAmount, 3)}% of the pool)`);
-    _print(`                  = ${toDollar(stakedYAmount * stakingTokenPrice)}\n`);
+    _print(`                  = ${quote("stake-value")}\n`);
 
-    // YFII REWARDS
     _print(`======== ${rewardTokenTicker} REWARDS ========`)
-    // _print(" (Temporarily paused until further emission model is voted by the community) ");
-    _print(`Claimable Rewards : ${toFixed(earnedYFFI, 4)} ${rewardTokenTicker} = $${toFixed(earnedYFFI * rewardTokenPrice, 2)}`);
-    const YFFIWeeklyEstimate = rewardPerToken * stakedYAmount;
+    _print(`Claimable Rewards : ${toFixed(earnedYFFI, 4)} ${rewardTokenTicker} = ${quote("claim-value")}`);
+    const weeklyEstimate = rewardPerToken * stakedYAmount;
+    const dailyEstimate = weeklyEstimate / 7;
+    const hourlyEstimate = weeklyEstimate / (24 * 7);
 
+    _print(`Hourly estimate   : ${toFixed(hourlyEstimate, 4)} ${rewardTokenTicker} = ${quote("hourly-value")} (out of total ${toFixed(weekly_reward / (7 * 24), 2)} ${rewardTokenTicker})`)
+    _print(`Daily estimate    : ${toFixed(dailyEstimate, 2)} ${rewardTokenTicker} = ${quote("daily-value")} (out of total ${toFixed(weekly_reward / 7, 2)} ${rewardTokenTicker})`)
+    _print(`Weekly estimate   : ${toFixed(weeklyEstimate, 2)} ${rewardTokenTicker} = ${quote("weekly-value")} (out of total ${weekly_reward} ${rewardTokenTicker})`)
 
-    _print(`Hourly estimate   : ${toFixed(YFFIWeeklyEstimate / (24 * 7), 4)} ${rewardTokenTicker} = ${toDollar((YFFIWeeklyEstimate / (24 * 7)) * rewardTokenPrice)} (out of total ${toFixed(weekly_reward / (7 * 24), 2)} ${rewardTokenTicker})`)
-    _print(`Daily estimate    : ${toFixed(YFFIWeeklyEstimate / 7, 2)} ${rewardTokenTicker} = ${toDollar((YFFIWeeklyEstimate / 7) * rewardTokenPrice)} (out of total ${toFixed(weekly_reward / 7, 2)} ${rewardTokenTicker})`)
-    _print(`Weekly estimate   : ${toFixed(YFFIWeeklyEstimate, 2)} ${rewardTokenTicker} = ${toDollar(YFFIWeeklyEstimate * rewardTokenPrice)} (out of total ${weekly_reward} ${rewardTokenTicker})`)
-    const YFIWeeklyROI = (rewardPerToken * rewardTokenPrice) * 100 / (stakingTokenPrice);
-
-    _print(`\nHourly ROI in USD : ${toFixed((YFIWeeklyROI / 7) / 24, 4)}%`)
-    _print(`Daily ROI in USD  : ${toFixed(YFIWeeklyROI / 7, 4)}%`)
-    _print(`Weekly ROI in USD : ${toFixed(YFIWeeklyROI, 4)}%`)
-    _print(`APY (unstable)    : ${toFixed(YFIWeeklyROI * 52, 4)}% \n`)
+    _print(`\nHourly ROI in USD : ${quote("hourly-roi")}`)
+    _print(`Daily ROI in USD  : ${quote("daily-roi")}`)
+    _print(`Weekly ROI in USD : ${quote("weekly-roi")}`)
+    _print(`APY (unstable)    : ${quote("apy")} \n`)
 
     const timeTilHalving = nextHalving - (Date.now() / 1000);
 
@@ -119,4 +107,38 @@ async function main() {
 
     hideLoading();
 
+    // Update only the quote fields. Calling _print again would rebuild the log
+    // and discard the click handlers on the existing links.
+    let prices;
+    try {
+        prices = await lookUpPrices(["compound-governance-token", "ethereum", "grap-finance"]);
+    } catch {
+        return;
+    }
+
+    const stakingTokenPrice = prices?.["compound-governance-token"]?.usd;
+    const rewardTokenPrice = prices?.["grap-finance"]?.usd;
+    const validPrice = price => Number.isFinite(price) && price > 0;
+
+    if (validPrice(stakingTokenPrice)) {
+        $("#comp-price").text(`$${stakingTokenPrice}`);
+        $("#pool-value").text(toDollar(totalStakedYAmount * stakingTokenPrice));
+        $("#stake-value").text(toDollar(stakedYAmount * stakingTokenPrice));
+    }
+
+    if (validPrice(rewardTokenPrice)) {
+        $("#grap-price").text(`$${rewardTokenPrice}`);
+        $("#claim-value").text(`$${toFixed(earnedYFFI * rewardTokenPrice, 2)}`);
+        $("#hourly-value").text(toDollar(hourlyEstimate * rewardTokenPrice));
+        $("#daily-value").text(toDollar(dailyEstimate * rewardTokenPrice));
+        $("#weekly-value").text(toDollar(weeklyEstimate * rewardTokenPrice));
+    }
+
+    if (validPrice(stakingTokenPrice) && validPrice(rewardTokenPrice)) {
+        const weeklyROI = rewardPerToken * rewardTokenPrice * 100 / stakingTokenPrice;
+        $("#hourly-roi").text(`${toFixed(weeklyROI / 7 / 24, 4)}%`);
+        $("#daily-roi").text(`${toFixed(weeklyROI / 7, 4)}%`);
+        $("#weekly-roi").text(`${toFixed(weeklyROI, 4)}%`);
+        $("#apy").text(`${toFixed(weeklyROI * 52, 4)}%`);
+    }
 }

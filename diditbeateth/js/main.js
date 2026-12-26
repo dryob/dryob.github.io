@@ -37,7 +37,7 @@ var userCustomDate = "";
 
 var ethHistory;
 var ethVariance;
-var ethMultiple;
+const ethUnavailable = "<p>ETH price unavailable for comparison.</p>";
 
 //------------------------------------------------------------------------------
 // Helper functions
@@ -85,14 +85,14 @@ const fetchCurrentPrices = async () => {
     coinIds += "%2C" + coins[i].id;
   }
 
-  pricesToday = await $.get(`https://api.coingecko.com/api/v3/simple/price?ids=${coinIds}&vs_currencies=usd%2C${userSelectedCurrency}`);
+  const pricesToday = await $.get(`https://api.coingecko.com/api/v3/simple/price?ids=${coinIds}&vs_currencies=usd%2C${userSelectedCurrency}`);
 
   for (var i = 0; i < coins.length; i++) {
-    console.log(coins[i].id, coins[i].symbol);
+    const quote = pricesToday?.[coins[i].id];
     if (userSelectedCurrency == "rune") {
-      prices["today"][coins[i].symbol] = pricesToday[coins[i].id].usd / pricesToday["thorchain"].usd;
+      prices["today"][coins[i].symbol] = quote?.usd / pricesToday?.thorchain?.usd;
     } else {
-      prices["today"][coins[i].symbol] = pricesToday[coins[i].id][userSelectedCurrency];
+      prices["today"][coins[i].symbol] = quote?.[userSelectedCurrency];
     }
   }
 };
@@ -168,7 +168,8 @@ const _formatPercentage = (number) => {
   return sign + abs.toFixed(abs >= 1 ? 0 : 1) + "%";
 };
 
-const _chooseColor = (dp) => {
+const _chooseColor = (dp, ethMultiple) => {
+  if (ethMultiple === null) return "white";
   if (dp[0] == "ETH") return "eth";
   else if (dp[0] == "BTC" && dp[4] < 1.5 * ethMultiple && dp[4] > 0.5 * ethMultiple) {
     return "btc";
@@ -192,25 +193,25 @@ const _newRow = (symbol, priceHistorical, priceToday, percentage, multiple, colo
 };
 
 const renderTable = () => {
-  var data = [];
+  const data = [];
+  let ethMultiple = null;
+  const validPrice = value => Number.isFinite(value) && value > 0;
 
-  for (var i = 0; i < coins.length; i++) {
-    symbol = coins[i].symbol;
-    if (prices["historical"][symbol]) {
-      percentage = prices["today"][symbol] / prices["historical"][symbol] - 1;
-      multiple = prices["today"][symbol] / prices["historical"][symbol];
-      console.log(`Multiple of ${symbol}: ${multiple.toFixed(1)}`);
-      data.push([
-        symbol,
-        prices["historical"][symbol],
-        prices["today"][symbol],
-        percentage,
-        multiple
-      ]);
-    }
+  for (const { symbol } of coins) {
+    const historical = prices.historical[symbol];
+    const current = prices.today[symbol];
+    if (!validPrice(historical) || !validPrice(current)) continue;
+
+    const multiple = current / historical;
+    if (!Number.isFinite(multiple)) continue;
+    if (symbol === "ETH") ethMultiple = multiple;
+    data.push([symbol, historical, current, multiple - 1, multiple]);
   }
 
-  ethMultiple = data[0][4];
+  if (!data.length) {
+    tableContainer.html(ethUnavailable);
+    return;
+  }
 
   data.sort((a, b) => {
     if (a[3] > b[3]) return -1;
@@ -218,7 +219,8 @@ const renderTable = () => {
     else return 0;
   })
 
-  var content = `
+  let content = ethMultiple === null ? ethUnavailable : "";
+  content += `
     <table class="table table-sm table-borderless text-left mt-0 ms-auto me-auto max-width-600px">
       <thead>
         <tr>
@@ -239,8 +241,8 @@ const renderTable = () => {
       <tbody>
   `;
 
-  for (var i = 0; i < data.length; i++) {
-    content += _newRow(data[i][0], data[i][1], data[i][2], data[i][3], data[i][4], _chooseColor(data[i]));
+  for (const row of data) {
+    content += _newRow(...row, _chooseColor(row, ethMultiple));
   }
 
   content += "</tbody></table>";
@@ -294,10 +296,10 @@ $(async () => {
   $("#submitBtn").click((event) => {
     event.preventDefault();
     _showSpinner();
-    fetchCurrentPrices()
-    .then(fetchHistoricalPrices)
-    .then(renderTable)
-    .then(_hideSpinner);
+    return fetchCurrentPrices()
+      .then(fetchHistoricalPrices)
+      .then(renderTable, () => tableContainer.html(ethUnavailable))
+      .finally(_hideSpinner);
   });
 
   $("#topDefiTokensBtn").click(async (event) => {
